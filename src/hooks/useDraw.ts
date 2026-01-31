@@ -37,13 +37,6 @@ export function useDraw() {
             {
                 onSuccess: (result) => {
                     console.log('✅ Winner drawn:', result);
-                    // Extract winner from events if available
-                    const winnerEvent = result.events?.find(
-                        (e: any) => e.type.includes('WinnerDrawn')
-                    );
-                    if (winnerEvent?.parsedJson?.winner) {
-                        console.log('Winner:', winnerEvent.parsedJson.winner);
-                    }
                     onSuccess?.(result);
                 },
                 onError: (error) => {

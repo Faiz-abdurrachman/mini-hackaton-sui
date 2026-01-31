@@ -1,10 +1,9 @@
-import { useSignAndExecuteTransaction, useSuiClient } from '@mysten/dapp-kit';
+import { useSignAndExecuteTransaction } from '@mysten/dapp-kit';
 import { Transaction } from '@mysten/sui/transactions';
 import { SUI_PACKAGE_ID, ARISAN_MODULE } from '../lib/contracts';
 
 export function useDeposit() {
     const { mutate: signAndExecute, isPending } = useSignAndExecuteTransaction();
-    const suiClient = useSuiClient();
 
     /**
      * Deposit SUI to pot (V2)
