@@ -1,83 +1,105 @@
 import { useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useCurrentAccount } from '@mysten/dapp-kit'
+import { usePotInfo, useJoinPot, useDeposit, useDraw } from '../hooks'
+import { formatAddress, mistToSui, POT_STATUS } from '../lib/contracts'
 import './PotDetail.css'
-
-// Mock data
-const mockPot = {
-    id: '1',
-    name: 'Arisan Keluarga Besar',
-    description: 'Arisan bulanan keluarga besar untuk mempererat silaturahmi',
-    depositAmount: 100,
-    totalBalance: 1200,
-    status: 'active',
-    currentRound: 3,
-    totalRounds: 12,
-    admin: '0x1234567890abcdef1234567890abcdef12345678',
-    createdAt: '2026-01-01',
-    members: [
-        { address: '0x1234567890abcdef1234567890abcdef12345678', hasDeposited: true, isWinner: false, round: null },
-        { address: '0xabcdef1234567890abcdef1234567890abcdef12', hasDeposited: true, isWinner: true, round: 1 },
-        { address: '0x567890abcdef1234567890abcdef123456789012', hasDeposited: true, isWinner: true, round: 2 },
-        { address: '0x890abcdef1234567890abcdef12345678901234', hasDeposited: true, isWinner: false, round: null },
-        { address: '0xcdef1234567890abcdef1234567890abcdef1234', hasDeposited: false, isWinner: false, round: null },
-        { address: '0xef1234567890abcdef1234567890abcdef123456', hasDeposited: true, isWinner: false, round: null },
-        { address: '0x34567890abcdef1234567890abcdef1234567890', hasDeposited: true, isWinner: false, round: null },
-        { address: '0x7890abcdef1234567890abcdef123456789012ab', hasDeposited: false, isWinner: false, round: null },
-        { address: '0x0abcdef1234567890abcdef1234567890abcdef1', hasDeposited: true, isWinner: false, round: null },
-        { address: '0x2345678901234567890abcdef1234567890abcde', hasDeposited: true, isWinner: false, round: null },
-        { address: '0x456789012345678901234567890abcdef12345678', hasDeposited: true, isWinner: false, round: null },
-        { address: '0x678901234567890123456789012345678901234ab', hasDeposited: true, isWinner: false, round: null },
-    ],
-    history: [
-        { round: 1, winner: '0xabcdef...ef12', amount: 1200, date: '2026-01-15', txHash: '0xabc...123' },
-        { round: 2, winner: '0x567890...9012', amount: 1200, date: '2026-02-15', txHash: '0xdef...456' },
-    ]
-}
 
 const PotDetail = () => {
     const { id } = useParams()
     const account = useCurrentAccount()
+    const { pot, isLoading, refetch } = usePotInfo(id || null)
+    const { joinPot, isPending: isJoining } = useJoinPot()
+    const { deposit, isPending: isDepositing } = useDeposit()
+    const { drawWinner, isPending: isDrawing } = useDraw()
+
     const [showDepositModal, setShowDepositModal] = useState(false)
     const [showDrawModal, setShowDrawModal] = useState(false)
-    const [isDrawing, setIsDrawing] = useState(false)
+    const [adminCapId, setAdminCapId] = useState('')
     const [winner, setWinner] = useState<string | null>(null)
-    const [isDepositing, setIsDepositing] = useState(false)
 
-    const pot = mockPot // In real app, fetch from chain using id
-    const isAdmin = account?.address === pot.admin
-    const deposited = pot.members.filter(m => m.hasDeposited).length
-    const canDraw = deposited === pot.members.length
+    const isAdmin = account?.address === pot?.admin
+    const isMember = pot?.members?.includes(account?.address || '')
+    const hasDeposited = pot?.depositsThisPeriod?.includes(account?.address || '')
+    const allDeposited = pot?.depositsThisPeriod?.length === pot?.members?.length && (pot?.members?.length || 0) > 0
+    const canDraw = isAdmin && allDeposited && pot?.status === POT_STATUS.DEPOSIT_PHASE
 
-    const formatAddress = (addr: string) => `${addr.slice(0, 6)}...${addr.slice(-4)}`
-
-    const handleDeposit = async () => {
-        setIsDepositing(true)
-        await new Promise(resolve => setTimeout(resolve, 2000))
-        setIsDepositing(false)
-        setShowDepositModal(false)
+    const handleJoin = () => {
+        if (!id) return
+        joinPot(
+            id,
+            () => {
+                alert('Successfully joined the pot!')
+                refetch()
+            },
+            (error) => {
+                if (error.message.includes('EAlreadyJoined')) {
+                    alert('You have already joined this pot')
+                } else if (error.message.includes('EPotFull')) {
+                    alert('Pot is full, cannot join')
+                } else {
+                    alert(`Failed to join: ${error.message}`)
+                }
+            }
+        )
     }
 
-    const handleDraw = async () => {
-        setIsDrawing(true)
-
-        // Simulate random selection animation
-        await new Promise(resolve => setTimeout(resolve, 3000))
-
-        // Pick random winner from eligible members
-        const eligible = pot.members.filter(m => !m.isWinner)
-        const randomWinner = eligible[Math.floor(Math.random() * eligible.length)]
-        setWinner(randomWinner.address)
-        setIsDrawing(false)
+    const handleDeposit = () => {
+        if (!id || !pot) return
+        deposit(
+            id,
+            pot.depositAmount,
+            () => {
+                alert('Deposit successful!')
+                setShowDepositModal(false)
+                refetch()
+            },
+            (error) => {
+                if (error.message.includes('ENotJoined')) {
+                    alert('You must join the pot first')
+                } else if (error.message.includes('EAlreadyDeposited')) {
+                    alert('You have already deposited this period')
+                } else {
+                    alert(`Deposit failed: ${error.message}`)
+                }
+            }
+        )
     }
 
-    const getStatusBadge = (status: string) => {
+    const handleDraw = () => {
+        if (!id || !adminCapId) {
+            alert('Please enter your AdminCap ID')
+            return
+        }
+        drawWinner(
+            id,
+            adminCapId,
+            (result) => {
+                const winnerEvent = result.events?.find(
+                    (e: any) => e.type.includes('WinnerDrawn')
+                )
+                setWinner(winnerEvent?.parsedJson?.winner || 'Winner selected!')
+                refetch()
+            },
+            (error) => {
+                if (error.message.includes('ENotAdmin')) {
+                    alert('Only admin can draw winner')
+                } else if (error.message.includes('ENotInDrawReadyPhase')) {
+                    alert('Not all members have deposited yet')
+                } else {
+                    alert(`Draw failed: ${error.message}`)
+                }
+            }
+        )
+    }
+
+    const getStatusBadge = (status: number) => {
         switch (status) {
-            case 'active':
-                return <span className="status-badge status-active">Active</span>
-            case 'collecting':
-                return <span className="status-badge status-collecting">Collecting</span>
-            case 'completed':
+            case POT_STATUS.DEPOSIT_PHASE:
+                return <span className="status-badge status-active">Collecting</span>
+            case POT_STATUS.DRAW_READY:
+                return <span className="status-badge status-collecting">Ready to Draw</span>
+            case POT_STATUS.COMPLETED:
                 return <span className="status-badge status-completed">Completed</span>
             default:
                 return null
@@ -101,6 +123,32 @@ const PotDetail = () => {
         )
     }
 
+    if (isLoading) {
+        return (
+            <div className="pot-detail container">
+                <div className="empty-state">
+                    <div className="spinner-lg"></div>
+                    <p className="text-secondary">Loading pot data...</p>
+                </div>
+            </div>
+        )
+    }
+
+    if (!pot) {
+        return (
+            <div className="pot-detail container">
+                <div className="empty-state">
+                    <h2>Pot Not Found</h2>
+                    <p className="text-secondary">The pot ID may be invalid or the pot doesn't exist</p>
+                    <Link to="/dashboard" className="btn btn-primary">Go to Dashboard</Link>
+                </div>
+            </div>
+        )
+    }
+
+    const deposited = pot.depositsThisPeriod?.length || 0
+    const totalMembers = pot.members?.length || 0
+
     return (
         <div className="pot-detail container">
             {/* Breadcrumb */}
@@ -119,7 +167,6 @@ const PotDetail = () => {
                         <h1>{pot.name}</h1>
                         {getStatusBadge(pot.status)}
                     </div>
-                    <p className="pot-description">{pot.description}</p>
                     <div className="pot-meta">
                         <span className="meta-item">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -130,34 +177,63 @@ const PotDetail = () => {
                         </span>
                         <span className="meta-item">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                                <line x1="16" y1="2" x2="16" y2="6" />
-                                <line x1="8" y1="2" x2="8" y2="6" />
-                                <line x1="3" y1="10" x2="21" y2="10" />
+                                <line x1="12" y1="1" x2="12" y2="23" />
+                                <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
                             </svg>
-                            Created: {pot.createdAt}
+                            Deposit: {mistToSui(pot.depositAmount)} SUI
                         </span>
                     </div>
                 </div>
 
                 <div className="pot-actions">
-                    <button
-                        className="btn btn-primary"
-                        onClick={() => setShowDepositModal(true)}
-                    >
-                        Deposit {pot.depositAmount} SUI
-                    </button>
-                    {isAdmin && (
+                    {!isMember && pot.status === POT_STATUS.DEPOSIT_PHASE && pot.members.length < pot.maxMembers && (
+                        <button
+                            className="btn btn-secondary"
+                            onClick={handleJoin}
+                            disabled={isJoining}
+                        >
+                            {isJoining ? 'Joining...' : 'Join Pot'}
+                        </button>
+                    )}
+                    {isMember && !hasDeposited && pot.status === POT_STATUS.DEPOSIT_PHASE && (
+                        <button
+                            className="btn btn-primary"
+                            onClick={() => setShowDepositModal(true)}
+                        >
+                            Deposit {mistToSui(pot.depositAmount)} SUI
+                        </button>
+                    )}
+                    {isAdmin && canDraw && (
                         <button
                             className="btn btn-gold"
                             onClick={() => setShowDrawModal(true)}
-                            disabled={!canDraw}
                         >
-                            {canDraw ? 'Draw Winner' : 'Waiting for Deposits'}
+                            Draw Winner
                         </button>
                     )}
                 </div>
             </div>
+
+            {/* Member Status Alert */}
+            {!isMember && (
+                <div className="alert alert-warning">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <circle cx="12" cy="12" r="10" />
+                        <path d="M12 8v4" />
+                        <path d="M12 16h.01" />
+                    </svg>
+                    <span>You are not a member of this pot. Click "Join Pot" to participate.</span>
+                </div>
+            )}
+
+            {isMember && hasDeposited && pot.status === POT_STATUS.DEPOSIT_PHASE && (
+                <div className="alert alert-success">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                    <span>You have deposited for this period. Waiting for other members...</span>
+                </div>
+            )}
 
             {/* Stats */}
             <div className="pot-stats-grid">
@@ -169,8 +245,8 @@ const PotDetail = () => {
                         </svg>
                     </div>
                     <div className="pot-stat-content">
-                        <span className="pot-stat-value">{pot.totalBalance} SUI</span>
-                        <span className="pot-stat-label">Total Pot</span>
+                        <span className="pot-stat-value">{mistToSui(pot.balance)} SUI</span>
+                        <span className="pot-stat-label">Total Balance</span>
                     </div>
                 </div>
                 <div className="pot-stat-card">
@@ -183,8 +259,8 @@ const PotDetail = () => {
                         </svg>
                     </div>
                     <div className="pot-stat-content">
-                        <span className="pot-stat-value">{deposited}/{pot.members.length}</span>
-                        <span className="pot-stat-label">Deposited</span>
+                        <span className="pot-stat-value">{totalMembers}/{pot.maxMembers}</span>
+                        <span className="pot-stat-label">Members</span>
                     </div>
                 </div>
                 <div className="pot-stat-card">
@@ -196,20 +272,20 @@ const PotDetail = () => {
                         </svg>
                     </div>
                     <div className="pot-stat-content">
-                        <span className="pot-stat-value">{pot.currentRound}/{pot.totalRounds}</span>
-                        <span className="pot-stat-label">Round</span>
+                        <span className="pot-stat-value">{pot.currentPeriod}/{pot.totalPeriods}</span>
+                        <span className="pot-stat-label">Period</span>
                     </div>
                 </div>
                 <div className="pot-stat-card">
                     <div className="pot-stat-icon">
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <circle cx="12" cy="12" r="10" />
-                            <polyline points="12 6 12 12 16 14" />
+                            <circle cx="12" cy="8" r="7" />
+                            <polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88" />
                         </svg>
                     </div>
                     <div className="pot-stat-content">
-                        <span className="pot-stat-value">{pot.depositAmount} SUI</span>
-                        <span className="pot-stat-label">Per Deposit</span>
+                        <span className="pot-stat-value">{pot.winners?.length || 0}</span>
+                        <span className="pot-stat-label">Winners</span>
                     </div>
                 </div>
             </div>
@@ -217,91 +293,91 @@ const PotDetail = () => {
             {/* Progress */}
             <div className="round-progress">
                 <div className="progress-header">
-                    <h3>Round {pot.currentRound} Progress</h3>
-                    <span className="progress-percent">{Math.round((deposited / pot.members.length) * 100)}%</span>
+                    <h3>Period {pot.currentPeriod} Progress</h3>
+                    <span className="progress-percent">{totalMembers > 0 ? Math.round((deposited / totalMembers) * 100) : 0}%</span>
                 </div>
                 <div className="progress-bar-lg">
                     <div
                         className="progress-fill-lg"
-                        style={{ width: `${(deposited / pot.members.length) * 100}%` }}
+                        style={{ width: `${totalMembers > 0 ? (deposited / totalMembers) * 100 : 0}%` }}
                     />
                 </div>
                 <p className="progress-info">
-                    {deposited} of {pot.members.length} members have deposited
+                    {deposited} of {totalMembers} members have deposited
                 </p>
             </div>
 
             {/* Members */}
             <div className="members-section">
-                <h3>Members</h3>
+                <h3>Members ({totalMembers})</h3>
                 <div className="members-grid">
-                    {pot.members.map((member, index) => (
-                        <div
-                            key={index}
-                            className={`member-card ${member.isWinner ? 'winner' : ''} ${member.hasDeposited ? 'deposited' : 'pending'}`}
-                        >
-                            <div className="member-status-icon">
-                                {member.isWinner ? (
-                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                        <circle cx="12" cy="8" r="7" />
-                                        <polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88" />
-                                    </svg>
-                                ) : member.hasDeposited ? (
-                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                        <polyline points="20 6 9 17 4 12" />
-                                    </svg>
-                                ) : (
-                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                        <circle cx="12" cy="12" r="10" />
-                                        <polyline points="12 6 12 12 16 14" />
-                                    </svg>
-                                )}
-                            </div>
-                            <div className="member-info">
-                                <span className="member-address">
-                                    {formatAddress(member.address)}
-                                </span>
-                                {member.isWinner && (
-                                    <span className="member-badge winner-badge">Winner R{member.round}</span>
-                                )}
-                                {!member.isWinner && (
-                                    <span className={`member-badge ${member.hasDeposited ? 'deposited-badge' : 'pending-badge'}`}>
-                                        {member.hasDeposited ? 'Deposited' : 'Pending'}
+                    {pot.members?.map((member, index) => {
+                        const isWinner = pot.winners?.includes(member)
+                        const memberDeposited = pot.depositsThisPeriod?.includes(member)
+
+                        return (
+                            <div
+                                key={index}
+                                className={`member-card ${isWinner ? 'winner' : ''} ${memberDeposited ? 'deposited' : 'pending'}`}
+                            >
+                                <div className="member-status-icon">
+                                    {isWinner ? (
+                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <circle cx="12" cy="8" r="7" />
+                                            <polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88" />
+                                        </svg>
+                                    ) : memberDeposited ? (
+                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <polyline points="20 6 9 17 4 12" />
+                                        </svg>
+                                    ) : (
+                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <circle cx="12" cy="12" r="10" />
+                                            <polyline points="12 6 12 12 16 14" />
+                                        </svg>
+                                    )}
+                                </div>
+                                <div className="member-info">
+                                    <span className="member-address">{formatAddress(member)}</span>
+                                    <span className={`member-badge ${isWinner ? 'winner-badge' : memberDeposited ? 'deposited-badge' : 'pending-badge'}`}>
+                                        {isWinner ? 'Winner' : memberDeposited ? 'Deposited' : 'Pending'}
                                     </span>
+                                </div>
+                                {member === pot.admin && (
+                                    <span className="admin-indicator">Admin</span>
                                 )}
                             </div>
-                            {member.address === pot.admin && (
-                                <span className="admin-indicator">Admin</span>
-                            )}
-                        </div>
-                    ))}
+                        )
+                    })}
                 </div>
             </div>
 
-            {/* History */}
-            <div className="history-section">
-                <h3>Winner History</h3>
-                {pot.history.length > 0 ? (
+            {/* Winners History */}
+            {pot.winners && pot.winners.length > 0 && (
+                <div className="history-section">
+                    <h3>Past Winners</h3>
                     <div className="history-list">
-                        {pot.history.map((item, index) => (
+                        {pot.winners.map((winner, index) => (
                             <div key={index} className="history-item">
-                                <div className="history-round">Round {item.round}</div>
+                                <div className="history-round">Period {index + 1}</div>
                                 <div className="history-winner">
                                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                                         <circle cx="12" cy="8" r="7" />
                                         <polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88" />
                                     </svg>
-                                    <span className="winner-address">{item.winner}</span>
+                                    <span className="winner-address">{formatAddress(winner)}</span>
                                 </div>
-                                <div className="history-amount">{item.amount} SUI</div>
-                                <div className="history-date">{item.date}</div>
-                                <a href="#" className="history-tx">{item.txHash}</a>
+                                <div className="history-amount">{mistToSui(pot.depositAmount * pot.maxMembers)} SUI</div>
                             </div>
                         ))}
                     </div>
-                ) : (
-                    <p className="no-history">No winners yet</p>
-                )}
+                </div>
+            )}
+
+            {/* Pot ID */}
+            <div className="pot-id-section">
+                <h3>Pot ID (Share with members)</h3>
+                <code className="pot-id-code">{id}</code>
             </div>
 
             {/* Deposit Modal */}
@@ -319,11 +395,11 @@ const PotDetail = () => {
                         </div>
                         <div className="modal-body">
                             <div className="deposit-amount">
-                                <span className="deposit-value">{pot.depositAmount}</span>
+                                <span className="deposit-value">{mistToSui(pot.depositAmount)}</span>
                                 <span className="deposit-currency">SUI</span>
                             </div>
                             <p className="deposit-desc">
-                                You will send {pot.depositAmount} SUI to the arisan pot
+                                This amount will be deposited to the arisan pot
                             </p>
                             <div className="deposit-info">
                                 <div className="info-row">
@@ -331,8 +407,8 @@ const PotDetail = () => {
                                     <span>{pot.name}</span>
                                 </div>
                                 <div className="info-row">
-                                    <span>Round</span>
-                                    <span>{pot.currentRound}</span>
+                                    <span>Period</span>
+                                    <span>{pot.currentPeriod}</span>
                                 </div>
                                 <div className="info-row">
                                     <span>Gas (est.)</span>
@@ -349,14 +425,7 @@ const PotDetail = () => {
                                 onClick={handleDeposit}
                                 disabled={isDepositing}
                             >
-                                {isDepositing ? (
-                                    <>
-                                        <span className="spinner"></span>
-                                        Processing...
-                                    </>
-                                ) : (
-                                    'Confirm Deposit'
-                                )}
+                                {isDepositing ? 'Processing...' : 'Confirm Deposit'}
                             </button>
                         </div>
                     </div>
@@ -391,33 +460,29 @@ const PotDetail = () => {
                                                     <path d="M12 8h.01" />
                                                 </svg>
                                             </div>
-                                            <p className="draw-text">Selecting winner randomly...</p>
+                                            <p className="draw-text">Selecting winner...</p>
                                             <p className="draw-subtext">Using Sui native randomness</p>
                                         </div>
                                     ) : (
                                         <div className="draw-ready">
-                                            <div className="draw-icon">
-                                                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                                    <rect x="2" y="4" width="20" height="16" rx="2" />
-                                                    <path d="M7 15h0M12 15h0M17 15h0M7 10h0M12 10h0M17 10h0" />
-                                                </svg>
+                                            <div className="input-group">
+                                                <label>AdminCap Object ID</label>
+                                                <input
+                                                    type="text"
+                                                    className="input"
+                                                    placeholder="0x..."
+                                                    value={adminCapId}
+                                                    onChange={(e) => setAdminCapId(e.target.value)}
+                                                />
+                                                <p className="input-hint">You received this when creating the pot</p>
                                             </div>
                                             <p className="draw-ready-text">All members have deposited!</p>
-                                            <p className="draw-ready-subtext">Click the button below to randomly select a winner</p>
+                                            <p className="draw-ready-subtext">Click below to randomly select a winner</p>
                                         </div>
                                     )}
                                 </>
                             ) : (
                                 <div className="winner-announcement">
-                                    <div className="winner-confetti">
-                                        {[...Array(20)].map((_, i) => (
-                                            <div key={i} className="confetti-piece" style={{
-                                                left: `${Math.random() * 100}%`,
-                                                animationDelay: `${Math.random() * 2}s`,
-                                                backgroundColor: ['#FFD700', '#4DA2FF', '#00D9FF', '#10B981'][Math.floor(Math.random() * 4)]
-                                            }} />
-                                        ))}
-                                    </div>
                                     <div className="winner-trophy">
                                         <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
                                             <circle cx="12" cy="8" r="7" />
@@ -425,9 +490,9 @@ const PotDetail = () => {
                                         </svg>
                                     </div>
                                     <h2 className="winner-title">Congratulations!</h2>
-                                    <p className="winner-address">{formatAddress(winner)}</p>
-                                    <p className="winner-amount">{pot.totalBalance} SUI</p>
-                                    <p className="winner-note">Funds will be transferred automatically</p>
+                                    <p className="winner-address">{typeof winner === 'string' ? formatAddress(winner) : 'Winner Selected'}</p>
+                                    <p className="winner-amount">{mistToSui(pot.balance)} SUI</p>
+                                    <p className="winner-note">Funds transferred automatically</p>
                                 </div>
                             )}
                         </div>
@@ -436,14 +501,14 @@ const PotDetail = () => {
                                 <button className="btn btn-secondary" onClick={() => setShowDrawModal(false)}>
                                     Cancel
                                 </button>
-                                <button className="btn btn-gold" onClick={handleDraw}>
+                                <button className="btn btn-gold" onClick={handleDraw} disabled={!adminCapId}>
                                     Draw Now
                                 </button>
                             </div>
                         )}
                         {winner && (
                             <div className="modal-footer">
-                                <button className="btn btn-primary" onClick={() => setShowDrawModal(false)}>
+                                <button className="btn btn-primary" onClick={() => { setShowDrawModal(false); setWinner(null); }}>
                                     Close
                                 </button>
                             </div>

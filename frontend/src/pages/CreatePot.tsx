@@ -1,54 +1,69 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useCurrentAccount } from '@mysten/dapp-kit'
+import { useCreatePot } from '../hooks/useCreatePot'
+import { suiToMist } from '../lib/contracts'
 import './CreatePot.css'
 
 const CreatePot = () => {
     const navigate = useNavigate()
     const account = useCurrentAccount()
+    const { createPot, isPending } = useCreatePot()
 
     const [formData, setFormData] = useState({
         name: '',
-        depositAmount: '',
-        totalMembers: '',
+        depositAmount: '1', // In SUI
+        maxMembers: '5',
+        totalPeriods: '3',
         description: ''
     })
-    const [members, setMembers] = useState<string[]>([''])
-    const [isSubmitting, setIsSubmitting] = useState(false)
 
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
         const { name, value } = e.target
         setFormData(prev => ({ ...prev, [name]: value }))
     }
 
-    const handleMemberChange = (index: number, value: string) => {
-        const newMembers = [...members]
-        newMembers[index] = value
-        setMembers(newMembers)
-    }
-
-    const addMember = () => {
-        setMembers([...members, ''])
-    }
-
-    const removeMember = (index: number) => {
-        if (members.length > 1) {
-            setMembers(members.filter((_, i) => i !== index))
-        }
-    }
-
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
-        setIsSubmitting(true)
 
-        // Simulate transaction
-        await new Promise(resolve => setTimeout(resolve, 2000))
+        if (!formData.name || !formData.maxMembers || !formData.depositAmount || !formData.totalPeriods) {
+            alert('Please fill in all required fields')
+            return
+        }
 
-        // In real implementation, this would call the smart contract
-        console.log('Creating pot:', { formData, members })
+        const maxMembers = parseInt(formData.maxMembers)
+        const totalPeriods = parseInt(formData.totalPeriods)
+        const depositAmountMist = suiToMist(parseFloat(formData.depositAmount))
 
-        setIsSubmitting(false)
-        navigate('/dashboard')
+        if (maxMembers < 2 || maxMembers > 100) {
+            alert('Max members must be between 2-100')
+            return
+        }
+
+        if (totalPeriods < 1 || totalPeriods > 52) {
+            alert('Total periods must be between 1-52')
+            return
+        }
+
+        createPot(
+            formData.name,
+            maxMembers,
+            depositAmountMist,
+            totalPeriods,
+            (result) => {
+                // Extract pot ID from result
+                const createdObject = result.objectChanges?.find(
+                    (change: any) => change.type === 'created' && change.objectType?.includes('::arisan::Pot')
+                )
+                const potId = createdObject?.objectId
+
+                alert(`Pot created successfully!\n\nPot ID: ${potId}\n\nShare this with members to join.`)
+                navigate('/dashboard')
+            },
+            (error) => {
+                alert(`Failed to create pot: ${error.message}`)
+            }
+        )
     }
 
     if (!account) {
@@ -73,7 +88,7 @@ const CreatePot = () => {
             <div className="create-pot-header">
                 <h1>Create New Arisan Pot</h1>
                 <p className="text-secondary">
-                    Fill in the details below to create a new on-chain arisan pot
+                    V2 Open Membership - Members can join themselves after you create the pot
                 </p>
             </div>
 
@@ -90,7 +105,7 @@ const CreatePot = () => {
                     </div>
 
                     <div className="input-group">
-                        <label htmlFor="name">Pot Name</label>
+                        <label htmlFor="name">Pot Name *</label>
                         <input
                             type="text"
                             id="name"
@@ -105,36 +120,55 @@ const CreatePot = () => {
 
                     <div className="input-row">
                         <div className="input-group">
-                            <label htmlFor="depositAmount">Deposit per Period (SUI)</label>
+                            <label htmlFor="depositAmount">Deposit Amount (SUI) *</label>
                             <input
                                 type="number"
                                 id="depositAmount"
                                 name="depositAmount"
                                 className="input"
-                                placeholder="100"
-                                min="1"
+                                placeholder="1"
+                                min="0.1"
                                 step="0.1"
                                 value={formData.depositAmount}
                                 onChange={handleInputChange}
                                 required
                             />
+                            <p className="input-hint">Amount each member deposits per period</p>
                         </div>
 
                         <div className="input-group">
-                            <label htmlFor="totalMembers">Number of Members</label>
+                            <label htmlFor="maxMembers">Max Members *</label>
                             <input
                                 type="number"
-                                id="totalMembers"
-                                name="totalMembers"
+                                id="maxMembers"
+                                name="maxMembers"
                                 className="input"
-                                placeholder="10"
+                                placeholder="5"
                                 min="2"
-                                max="50"
-                                value={formData.totalMembers}
+                                max="100"
+                                value={formData.maxMembers}
                                 onChange={handleInputChange}
                                 required
                             />
+                            <p className="input-hint">Maximum participants (2-100)</p>
                         </div>
+                    </div>
+
+                    <div className="input-group">
+                        <label htmlFor="totalPeriods">Total Periods/Cycles *</label>
+                        <input
+                            type="number"
+                            id="totalPeriods"
+                            name="totalPeriods"
+                            className="input"
+                            placeholder="3"
+                            min="1"
+                            max="52"
+                            value={formData.totalPeriods}
+                            onChange={handleInputChange}
+                            required
+                        />
+                        <p className="input-hint">Number of draw rounds (1-52). Each period has one winner.</p>
                     </div>
 
                     <div className="input-group">
@@ -151,73 +185,25 @@ const CreatePot = () => {
                     </div>
                 </div>
 
-                <div className="form-section">
+                <div className="form-section info-section">
                     <div className="section-header">
                         <div className="section-icon">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                                <circle cx="9" cy="7" r="4" />
-                                <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                                <circle cx="12" cy="12" r="10" />
+                                <path d="M12 16v-4" />
+                                <path d="M12 8h.01" />
                             </svg>
                         </div>
-                        <h3>Member List</h3>
+                        <h3>How V2 Works</h3>
                     </div>
-                    <p className="section-desc">
-                        Add wallet addresses for each member. You will automatically be set as the admin.
-                    </p>
-
-                    <div className="members-list">
-                        <div className="member-item admin-member">
-                            <div className="member-label">
-                                <span className="admin-tag">Admin (You)</span>
-                            </div>
-                            <input
-                                type="text"
-                                className="input"
-                                value={account.address}
-                                disabled
-                            />
-                        </div>
-
-                        {members.map((member, index) => (
-                            <div key={index} className="member-item">
-                                <div className="member-label">
-                                    <span>Member {index + 1}</span>
-                                </div>
-                                <div className="member-input-row">
-                                    <input
-                                        type="text"
-                                        className="input"
-                                        placeholder="0x..."
-                                        value={member}
-                                        onChange={(e) => handleMemberChange(index, e.target.value)}
-                                    />
-                                    {members.length > 1 && (
-                                        <button
-                                            type="button"
-                                            className="btn-remove"
-                                            onClick={() => removeMember(index)}
-                                            aria-label="Remove member"
-                                        >
-                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                                <line x1="18" y1="6" x2="6" y2="18" />
-                                                <line x1="6" y1="6" x2="18" y2="18" />
-                                            </svg>
-                                        </button>
-                                    )}
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-
-                    <button type="button" className="btn btn-secondary add-member-btn" onClick={addMember}>
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <line x1="12" y1="5" x2="12" y2="19" />
-                            <line x1="5" y1="12" x2="19" y2="12" />
-                        </svg>
-                        Add Member
-                    </button>
+                    <ul className="info-list">
+                        <li>You create the pot with settings above</li>
+                        <li>Share the Pot ID with potential members</li>
+                        <li>Members click "Join" to become participants</li>
+                        <li>Each period, all members deposit the set amount</li>
+                        <li>You (admin) trigger the draw when all deposits are in</li>
+                        <li>Random winner receives the total pot for that period</li>
+                    </ul>
                 </div>
 
                 <div className="form-section summary-section">
@@ -234,23 +220,23 @@ const CreatePot = () => {
 
                     <div className="summary-grid">
                         <div className="summary-item">
-                            <span className="summary-label">Total Pot per Period</span>
+                            <span className="summary-label">Pot per Period</span>
                             <span className="summary-value">
-                                {formData.depositAmount && formData.totalMembers
-                                    ? `${Number(formData.depositAmount) * Number(formData.totalMembers)} SUI`
+                                {formData.depositAmount && formData.maxMembers
+                                    ? `${(parseFloat(formData.depositAmount) * parseInt(formData.maxMembers)).toFixed(2)} SUI`
                                     : '-'}
                             </span>
                         </div>
                         <div className="summary-item">
-                            <span className="summary-label">Number of Members</span>
-                            <span className="summary-value">{formData.totalMembers || '-'}</span>
+                            <span className="summary-label">Max Members</span>
+                            <span className="summary-value">{formData.maxMembers || '-'}</span>
                         </div>
                         <div className="summary-item">
-                            <span className="summary-label">Total Rounds</span>
-                            <span className="summary-value">{formData.totalMembers || '-'}</span>
+                            <span className="summary-label">Total Periods</span>
+                            <span className="summary-value">{formData.totalPeriods || '-'}</span>
                         </div>
                         <div className="summary-item">
-                            <span className="summary-label">Estimated Gas Fee</span>
+                            <span className="summary-label">Est. Gas Fee</span>
                             <span className="summary-value">~0.01 SUI</span>
                         </div>
                     </div>
@@ -263,9 +249,9 @@ const CreatePot = () => {
                     <button
                         type="submit"
                         className="btn btn-primary btn-lg"
-                        disabled={isSubmitting}
+                        disabled={isPending}
                     >
-                        {isSubmitting ? (
+                        {isPending ? (
                             <>
                                 <span className="spinner"></span>
                                 Creating Pot...
